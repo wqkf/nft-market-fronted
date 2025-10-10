@@ -15,10 +15,6 @@ const Marketplace = () => {
   const [userNFTs, setUserNFTs] = useState([])
   const [loading, setLoading] = useState(false)
   const [loadingNFTs, setLoadingNFTs] = useState(false);
-  const [isBuying, setIsBuying] = useState(false) 
-  // 授权状态
-  const [approving, setApproving] = useState(false);
-  const [approveHash, setApproveHash] = useState();  // 授权交易哈希
   // 获取当前链ID
   const chainId = DEFAULT_CHAIN.id
 
@@ -40,11 +36,29 @@ const Marketplace = () => {
     enabled: isConnected
   })
 
-  // 交易哈希状态
-  const [buyHash, setBuyHash] = useState();
-  const [sellHash, setSellHash] = useState();
 
-  const { writeContract } = useWriteContract();  // 获取 writeContract 函数 
+  // 购买 NFT 的 Hook
+  const { 
+    writeContract: writeBuyContract, 
+    data: buyHash, 
+    isPending: isBuying, 
+    error: buyError 
+  } = useWriteContract();
+
+  // 出售 NFT 的 Hook  
+  const { 
+    writeContract: writeSellContract, 
+    data: sellHash, 
+    isPending: isSelling, 
+    error: sellError 
+  } = useWriteContract();
+
+  const { 
+    writeContract: writeApproveContract, 
+    data: approveHash, 
+    isPending: approving, 
+    error: approveError
+  } = useWriteContract();
 
   const buyNFT = useCallback(async () => {
     if (!isConnected || !priceData) {
@@ -52,37 +66,29 @@ const Marketplace = () => {
       console.warn('Cannot buy: Not connected or no price data');
       return;
     }
-    setIsBuying(true) // 开始购买
     try{
-     const hash = await writeContract({
+      writeBuyContract({
       address: CONTRACT_ADDRESSES.nftMarketplace[chainId],
       abi: nftMarketplaceABI,
       functionName: 'buyNFT',
       value: priceData  || BigInt(0),  // BigInt 类型，确保已解析
       // args: [] 如果 buyNFT 无参数；如果有，添加 args: [...]
     });
-    setBuyHash(hash);  // 设置哈希以跟踪状态
-    // console.log('购买交易已提交，哈希:', hash);
   }catch(error){
     console.error('购买交易失败:', error);
-    setIsBuying(false) // 购买失败，重置状态
   }
-  }, [writeContract, isConnected, priceData, chainId]);  // 依赖项
-  
-  // 监听购买交易状态
-  const { isLoading: buying, isSuccess: buySuccess, isError: buyError } = useWaitForTransactionReceipt({
-    hash: buyHash,
-  });  
+  }, [writeBuyContract, isConnected, priceData, chainId]);  // 依赖项
+
 
    // 重置哈希状态（防止卡住）
-   useEffect(() => {
-    if (buySuccess || buyError) {
-      console.log('Transaction finalized:', buySuccess ? 'Success' : 'Error');
-      setBuyHash(undefined);  // 清空 hash，停止监听
-      setIsBuying(false)
+  //  useEffect(() => {
+  //   if (buySuccess || buyError) {
+  //     console.log('Transaction finalized:', buySuccess ? 'Success' : 'Error');
+  //     setBuyHash(undefined);  // 清空 hash，停止监听
+  //     setIsBuying(false)
 
-    }
-  }, [buySuccess, buyError]);
+  //   }
+  // }, [buySuccess, buyError]);
 
   //检查授权状态（一次性授权所有 NFT）
   const { data: isApproved } = useReadContract({
@@ -95,18 +101,11 @@ const Marketplace = () => {
   });
 
   // 监听授权交易状态
-  const { isLoading: approvingConfirming, isSuccess: approveSuccess, isError: approveError } = useWaitForTransactionReceipt({
-    hash: approveHash,
-  });
-
-  // 重置授权哈希
   useEffect(() => {
-    if (approveSuccess || approveError) {
-      console.log('Approval finalized:', approveSuccess ? 'Success' : 'Error');
-      setApproveHash(undefined);
-      setApproving(false);
+    if (approveHash) {
+      console.log('授权交易哈希:', approveHash);
     }
-  }, [approveSuccess, approveError]);
+  }, [approveHash]);
 
   // 卖出 NFT 交易（v2 风格）
   const sellNFT = useCallback(async () => {
@@ -120,54 +119,73 @@ const Marketplace = () => {
 
     if (!isApproved) {
       // 步骤1: 未授权，先执行授权
-      setApproving(true);
       try {
-        const hash = await writeContract({
+        writeApproveContract({
           address: CONTRACT_ADDRESSES.nftCollection[chainId],
           abi: nftCollectionABI,
           functionName: 'setApprovalForAll',  // 或 'approve' 如果逐个
           args: [CONTRACT_ADDRESSES.nftMarketplace[chainId], true],  // operator, approved
           chainId,
         });
-        setApproveHash(hash);
-        console.log('授权交易已提交，哈希:', hash);
         return;  // 等待授权确认后，用户可重新点击卖出
       } catch (error) {
         console.error('授权失败:', error);
-        setApproving(false);
         return;
       }
     }
 
     // 步骤2: 已授权，直接卖出
     try {
-      const hash = await writeContract({
+       writeSellContract({
         address: CONTRACT_ADDRESSES.nftMarketplace[chainId],
         abi: nftMarketplaceABI,
         functionName: 'sellNFT',
         args: [tokenId],  // 使用 BigInt(tokenId)
         chainId,
       });
-      setSellHash(hash);  // 设置哈希以跟踪状态
-      console.log('卖出交易已提交，哈希:', hash);
     } catch (error) {
       console.error('卖出交易失败:', error);
     }
-  }, [writeContract, isConnected, userNFTs, chainId, isApproved]);  // 依赖项
+  }, [writeSellContract, isConnected, userNFTs, chainId, isApproved]);  // 依赖项
   
-  // 监听卖出交易状态
-  const { isLoading: selling, isSuccess: sellSuccess, isError: sellError } = useWaitForTransactionReceipt({
-    hash: sellHash,
+  // 分别监听购买和出售的交易哈希
+  useEffect(() => {
+    if (buyHash) {
+      console.log('购买交易哈希:', buyHash);
+      // 可以在这里添加购买成功后的逻辑
+    }
+  }, [buyHash]);
+
+  const { 
+    isLoading: isConfirming, 
+    isSuccess: isBuySuccess, 
+    isError: isBuyFailed,
+    error: confirmationError
+  } = useWaitForTransactionReceipt({
+    hash: buyHash,
   });
 
-   // 重置哈希状态（防止卡住）
-   useEffect(() => {
-    if (sellSuccess || sellError) {
-      console.log('Transaction finalized:', sellSuccess ? 'Success' : 'Error');
-      setSellHash(undefined);  // 清空 hash，停止监听
-
+  useEffect(() => {
+    if (sellHash) {
+      console.log('出售交易哈希:', sellHash);
+      // 可以在这里添加出售成功后的逻辑
     }
-  }, [sellSuccess, sellError]);
+  }, [sellHash]);
+
+const { 
+  isSuccess: isSellSuccess, 
+  isError: isSellFailed,
+} = useWaitForTransactionReceipt({
+  hash: sellHash,
+});
+   // 重置哈希状态（防止卡住）
+  //  useEffect(() => {
+  //   if (sellSuccess || sellError) {
+  //     console.log('Transaction finalized:', sellSuccess ? 'Success' : 'Error');
+  //     setSellHash(undefined);  // 清空 hash，停止监听
+
+  //   }
+  // }, [sellSuccess, sellError]);
 
   // 更新价格和储备数据
   useEffect(() => {
@@ -194,7 +212,14 @@ const Marketplace = () => {
     args: [address],
     enabled: isConnected && !!address,
   });
-
+  // 监听购买和出售成功事件，触发重新获取
+  useEffect(() => {
+    if (isBuySuccess || isSellSuccess) {
+      console.log('🔄 交易成功，重新获取余额和NFT数据');
+      refetchBalance();
+    }
+  }, [isBuySuccess, isSellSuccess, refetchBalance]);
+  
    // 2. 准备批量读取的合约调用配置
    const nftReadsConfig = React.useMemo(() => {
     console.log('Balance for config:', balance); // 打印余额数据
@@ -224,7 +249,7 @@ const Marketplace = () => {
   console.log("用户nft数据", nftData);
    // 4. 处理NFT数据
    useEffect(() => {
-    console.log('useEffect triggered - nftData:', nftData, 'balance:', balance); // 打印 nftData 和 balance
+    console.log('isBuySuccess:', isBuySuccess, 'isSellSuccess:', isSellSuccess); // 打印 nftData 和 balance
     if (nftData && nftData.length > 0) {
       const validNFTs = nftData
         .filter(item => item.status == 'success')
@@ -236,7 +261,7 @@ const Marketplace = () => {
       console.log("用户nft", validNFTs);
       setUserNFTs(validNFTs)
       setLoadingNFTs(false)
-    } else if (balance && parseInt(balance.toString()) === 0) {
+    } else{
       setUserNFTs([])
       setLoadingNFTs(false)
     }
@@ -299,10 +324,10 @@ const Marketplace = () => {
           </div>
           <button 
             onClick={() => buyNFT?.()}
-            disabled={!buyNFT || buySuccess}
+            disabled={!buyNFT || isBuying}
             className="buy-button"
           >
-            {buySuccess ? '购买中...' : `购买 1 NFT`}
+            {isBuying ? '购买中...' : `购买 1 NFT`}
           </button>
         </div>
 
@@ -317,10 +342,10 @@ const Marketplace = () => {
                     <span>NFT #{nft.tokenId}</span>
                     <button 
                       onClick={sellNFT}
-                      disabled={!isApproved && !approvingConfirming || sellSuccess}  // 修复：禁用逻辑整合授权
+                      disabled={!isApproved && approving || isSelling}  // 修复：禁用逻辑整合授权
                       className="sell-button"
                     >
-                      { sellSuccess ? '出售中...' : !isApproved ? '需先授权' : '出售'}
+                      { isSelling ? '出售中...' : !isApproved ? '需先授权' : '出售'}
                     </button>
                     {/* 新增：授权状态提示 */}
                     {!isApproved && <p style={{ fontSize: '0.8em', color: 'orange' }}>未授权 Marketplace 转移 NFT</p>}
