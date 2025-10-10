@@ -91,7 +91,7 @@ const Marketplace = () => {
   // }, [buySuccess, buyError]);
 
   //检查授权状态（一次性授权所有 NFT）
-  const { data: isApproved } = useReadContract({
+  const { data: isApproved , refetch: refetchApproval} = useReadContract({
     address: CONTRACT_ADDRESSES.nftCollection[chainId],
     abi: nftCollectionABI,
     functionName: 'isApprovedForAll',
@@ -178,6 +178,22 @@ const {
 } = useWaitForTransactionReceipt({
   hash: sellHash,
 });
+
+const {
+    isSuccess: isApproveSuccess,
+    isError: isApproveFailed,
+  } = useWaitForTransactionReceipt({
+    hash: approveHash,
+  });
+
+// 在授权交易成功后手动刷新
+  useEffect(() => {
+    if (isApproveSuccess) { // 假设这是授权交易的成功状态
+      console.log('🔄 授权成功，重新获取授权状态');
+      refetchApproval();
+    }
+  }, [isApproveSuccess, refetchApproval]);
+
    // 重置哈希状态（防止卡住）
   //  useEffect(() => {
   //   if (sellSuccess || sellError) {
