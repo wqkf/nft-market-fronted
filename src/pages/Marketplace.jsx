@@ -19,7 +19,7 @@ const Marketplace = () => {
   const chainId = DEFAULT_CHAIN.id
 
   // 读取当前NFT价格
-  const { data: priceData } = useReadContract({
+  const { data: priceData, refetch: refetchPrice } = useReadContract({
     address: CONTRACT_ADDRESSES.nftMarketplace[chainId],
     abi: nftMarketplaceABI,
     functionName: 'getCurrentPrice',
@@ -28,7 +28,7 @@ const Marketplace = () => {
   })
 
   // 读取池子储备
-  const { data: reservesData } = useReadContract({
+  const { data: reservesData, refetch: refetchPoolReserves } = useReadContract({
     address: CONTRACT_ADDRESSES.nftMarketplace[chainId],
     abi: nftMarketplaceABI,
     functionName: 'getPoolReserves',
@@ -233,6 +233,8 @@ const {
     if (isBuySuccess || isSellSuccess) {
       console.log('🔄 交易成功，重新获取余额和NFT数据');
       refetchBalance();
+      refetchPoolReserves();
+      refetchPrice();
     }
   }, [isBuySuccess, isSellSuccess, refetchBalance]);
   
